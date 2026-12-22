@@ -1,0 +1,78 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "abyss-db-cli"
+version = "0.1.0"
+description = "Command-line interface for querying the ABYSS Acinetobacter baumannii genomic surveillance database"
+readme = {file = "README.md", content-type = "text/markdown"}
+requires-python = ">=3.9"
+license = "MIT"
+authors = [
+    {name = "Brown Beckley", email = "brownbeckley94@gmail.com"},
+]
+maintainers = [
+    {name = "Brown Beckley", email = "brownbeckley94@gmail.com"},
+]
+keywords = [
+    "bioinformatics", "genomics", "acinetobacter-baumannii", "carbapenem-resistance",
+    "crab", "amr", "antimicrobial-resistance", "surveillance", "genomic-epidemiology",
+    "mlst", "kaptive", "oxa", "argus", "eskape", "cli", "reproducible-research",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Healthcare Industry",
+    "Natural Language :: English",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+    "Topic :: Scientific/Engineering :: Medical Science Apps.",
+]
+
+dependencies = [
+    "pandas>=1.5.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "build>=1.0",
+    "twine>=5.0",
+    "pytest>=7.0",
+]
+
+[project.scripts]
+abyss = "abyss_cli:main"
+
+[project.urls]
+Homepage       = "https://abyss-db.org/"
+Documentation  = "https://github.com/bbeckley-hub/abyss-db-cli"
+Repository     = "https://github.com/bbeckley-hub/abyss-db-cli"
+"Bug Tracker"  = "https://github.com/bbeckley-hub/abyss-db-cli/issues"
+Changelog      = "https://github.com/bbeckley-hub/abyss-db-cli/blob/main/CHANGELOG.md"
+
+[tool.setuptools]
+py-modules = ["abyss_cli"]
+
+[tool.setuptools.data-files]
+"share/abyss/data" = ["data/DATA_VERSION"]
+"share/abyss/data/master" = [
+    "data/master/abyss_all.tsv.gz",
+    "data/master/abyss_manifest.json",
+]
+"share/abyss/data/gene_annotations" = [
+    "data/gene_annotations/amr_all.tsv.gz",
+    "data/gene_annotations/vfdb_all.tsv.gz",
+    "data/gene_annotations/plasmid_all.tsv.gz",
+]
+"share/abyss/data/capsule" = ["data/capsule/kaptive_all.tsv.gz"]
+"share/abyss/data/mlst" = ["data/mlst/mlst_all.tsv.gz"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

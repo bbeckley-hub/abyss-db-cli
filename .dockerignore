@@ -1,0 +1,9 @@
+.git
+__pycache__/
+*.egg-info/
+build/
+tests/
+gc2_blood.tsv
+gc2_blood.txt
+data/**/*.tsv
+dist/

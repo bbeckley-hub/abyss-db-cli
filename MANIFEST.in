@@ -1,0 +1,12 @@
+include LICENSE
+include README.md
+include CHANGELOG.md
+include pyproject.toml
+include Dockerfile
+include .dockerignore
+include entrypoint.sh
+recursive-include data *.gz
+include data/DATA_VERSION
+include data/master/abyss_manifest.json
+recursive-include tests *.py *.sh
+global-exclude *.py[cod] __pycache__ .DS_Store
