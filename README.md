@@ -476,4 +476,4 @@ MIT License. See [LICENSE](LICENSE) for details.
 ---
 
 **Author**: Brown Beckley, University of Ghana Medical School, Accra, Ghana. ORCID [0009-0005-5414-1305](https://orcid.org/0009-0005-5414-1305). Independent, not funded.
-```
+
