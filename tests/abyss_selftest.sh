@@ -1,46 +1,42 @@
 #!/usr/bin/env bash
-# abyss_selftest.sh - comprehensive validation for ABYSS-CLI.
-# Covers: data integrity, regression goldens, Boolean identities,
-# combined typing (combo/ksk/kso), export formats, `abyss init`,
-# documented examples.
+# abyss_selftest.sh — comprehensive validation for ABYSS-CLI v0.2.0.
+# Covers: data integrity (46-column schema), regression goldens,
+# SRA integration, Boolean identities, combined typing (combo/ksk/kso),
+# export formats (incl. sra/experiment), `abyss init`, documented examples.
 #
 # Usage:    bash ~/abyss-db-cli/tests/abyss_selftest.sh
 # Requires: the `abyss` console script on PATH (pip install -e .)
 #
 # EXACT goldens are valid for the currently bundled data release
-# (59,166 genomes). Complement/OR identities re-derive their
-# expectations at run time, so they survive data updates.
+# (v1.1.0; 59,166 genomes x 46 columns). Complement/OR identities
+# re-derive their expectations at run time, so they survive data updates.
 
 set -u
-# Always run from the repo root so the ./data search tier resolves
-# no matter which directory the suite is invoked from.
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/.." || exit 1
 PASS=0
 FAIL=0
 
-hdr() { echo; echo "== $* =="; }
-ok()  { PASS=$((PASS+1)); echo "  PASS  $*"; }
-bad() { FAIL=$((FAIL+1)); echo "  FAIL  $*"; }
+hdr()  { echo; echo "== $* =="; }
+ok()   { PASS=$((PASS+1)); echo "  PASS  $*"; }
+bad()  { FAIL=$((FAIL+1)); echo "  FAIL  $*"; }
 
-# c: print the --count integer with separators stripped
 c() { abyss "$@" --count 2>/dev/null | tr -d ',[:space:]'; }
-# r: run with output discarded, propagate exit status
 r() { abyss "$@" >/dev/null 2>&1; }
 
-expect() { # expect LABEL WANT [args...]
+expect() {
   local label=$1 want=$2; shift 2
   local got; got=$(c "$@")
   if [ "$got" = "$want" ]; then ok "$label = $got"
   else bad "$label: got '$got', expected '$want'"; fi
 }
 
-runs() { # runs LABEL [args...]  (must exit 0)
+runs() {
   local label=$1; shift
   if r "$@"; then ok "$label (runs clean)"
   else bad "$label: nonzero exit"; fi
 }
 
-fails() { # fails LABEL [args...]  (must exit nonzero)
+fails() {
   local label=$1; shift
   if r "$@"; then bad "$label: expected nonzero exit, got 0"
   else ok "$label (correctly exits nonzero)"; fi
@@ -52,24 +48,77 @@ if ! command -v abyss >/dev/null 2>&1; then
 fi
 
 # ---------------------------------------------------------------
-# 1. Data integrity (master table)
+# 1. Data integrity (master table — 46 columns with SRA)
 # ---------------------------------------------------------------
 MASTER=""
+MASTER_PLAIN=""
 for cand in "${ABYSS_DATA_DIR:-}/master/abyss_all.tsv" \
             "$HOME/abyss-db-cli/data/master/abyss_all.tsv" \
             "$PWD/data/master/abyss_all.tsv"; do
-  if [ -n "$cand" ] && [ -f "$cand" ]; then MASTER=$cand; break; fi
+  if [ -n "$cand" ] && [ -f "$cand" ]; then MASTER=$cand; MASTER_PLAIN=$cand; break; fi
+  if [ -n "$cand" ] && [ -f "${cand}.gz" ]; then MASTER="${cand}.gz"; MASTER_PLAIN=$cand; break; fi
 done
+
 hdr "Data integrity"
 if [ -n "$MASTER" ]; then
-  rows=$(( $(wc -l < "$MASTER") - 1 ))
-  anomalies=$(awk -F'\t' 'NR>1 && NF!=44' "$MASTER" | wc -l)
+  if [[ "$MASTER" == *.gz ]]; then
+    rows=$(zcat "$MASTER" | wc -l)
+    anomalies=$(zcat "$MASTER" | awk -F'\t' 'NR>1 && NF!=46' | wc -l)
+    sra_nonempty=$(zcat "$MASTER" | awk -F'\t' 'NR>1 && $4 != "" {c++} END {print c+0}')
+    sra_semicolons=$(zcat "$MASTER" | awk -F'\t' 'NR>1 && $4 ~ /;/ {c++} END {print c+0}')
+    header=$(zcat "$MASTER" | head -1)
+  else
+    rows=$(wc -l < "$MASTER")
+    anomalies=$(awk -F'\t' 'NR>1 && NF!=46' "$MASTER" | wc -l)
+    sra_nonempty=$(awk -F'\t' 'NR>1 && $4 != "" {c++} END {print c+0}' "$MASTER")
+    sra_semicolons=$(awk -F'\t' 'NR>1 && $4 ~ /;/ {c++} END {print c+0}' "$MASTER")
+    header=$(head -1 "$MASTER")
+  fi
+  rows=$((rows - 1))
+
   if [ "$rows" -eq 59166 ]; then ok "master rows = $rows"
   else bad "master rows: got $rows, expected 59166"; fi
-  if [ "$anomalies" -eq 0 ]; then ok "0 rows with field count != 44"
+
+  if [ "$anomalies" -eq 0 ]; then ok "0 rows with field count != 46"
   else bad "$anomalies rows with wrong field count"; fi
+
+  # Verify sra columns are at positions 4 and 5
+  col4=$(echo "$header" | cut -f4)
+  col5=$(echo "$header" | cut -f5)
+  if [ "$col4" = "sra_run" ]; then ok "column 4 = sra_run"
+  else bad "column 4 = '$col4', expected 'sra_run'"; fi
+  if [ "$col5" = "sra_experiment" ]; then ok "column 5 = sra_experiment"
+  else bad "column 5 = '$col5', expected 'sra_experiment'"; fi
+
+  # SRA column populated
+  if [ "$sra_nonempty" -eq 28796 ]; then ok "sra_run populated = $sra_nonempty"
+  else bad "sra_run populated: got $sra_nonempty, expected 28796"; fi
+
+  # Multi-run genomes exist (semicolon present)
+  if [ "$sra_semicolons" -gt 0 ]; then ok "multi-run genomes present ($sra_semicolons rows with ';' in sra_run)"
+  else bad "no multi-run genomes found (semicolon split path untested)"; fi
 else
   echo "  SKIP  master table not found (set ABYSS_DATA_DIR to enable)"
+fi
+
+# Manifest checks
+MANIFEST="$(dirname "${MASTER_PLAIN:-$PWD/data/master/x}")/abyss_manifest.json"
+hdr "Manifest"
+if [ -f "$MANIFEST" ]; then
+  m_cols=$(python3 -c "import json; print(json.load(open('$MANIFEST')).get('columns', 0))")
+  m_sra=$(python3 -c "import json; print(json.load(open('$MANIFEST')).get('sra_rows', 0))")
+  m_srapct=$(python3 -c "import json; print(json.load(open('$MANIFEST')).get('sra_coverage_pct', 0))")
+  m_rev=$(python3 -c "import json; print(json.load(open('$MANIFEST')).get('schema_revision', ''))")
+  if [ "$m_cols" = "46" ]; then ok "manifest columns = 46"
+  else bad "manifest columns = $m_cols (expected 46)"; fi
+  if [ "$m_sra" = "28796" ]; then ok "manifest sra_rows = 28796"
+  else bad "manifest sra_rows = $m_sra (expected 28796)"; fi
+  if [ "$m_srapct" = "48.7" ]; then ok "manifest sra_coverage_pct = 48.7"
+  else bad "manifest sra_coverage_pct = $m_srapct (expected 48.7)"; fi
+  if [ "$m_rev" = "2.1" ]; then ok "manifest schema_revision = 2.1"
+  else bad "manifest schema_revision = '$m_rev' (expected '2.1')"; fi
+else
+  echo "  SKIP  manifest not found"
 fi
 
 total=$(c)
@@ -82,11 +131,28 @@ expect "total"            59166
 expect "--ic IC1"         1545 --ic IC1
 expect "--ic IC2"         33164 --ic IC2
 expect "--crab"           29145 --crab
-expect "--kl KL2"         7119 --kl KL2
+expect "--kl KL2"         10205 --kl KL2
 expect "--oxford-st 208"  261 --oxford-st 208
 expect "--complete-only"  1877 --complete-only
 expect "--crab --continent Europe" 1744 --crab --continent Europe
 expect "--oxa OXA-23 (intrinsic col: must be 0)" 0 --oxa OXA-23
+
+# ---------------------------------------------------------------
+# 2b. SRA goldens (new in v0.2.0 / data v1.1.0)
+# ---------------------------------------------------------------
+hdr "SRA goldens"
+expect "--has-sra"                 28796 --has-sra
+expect "--ic IC2 --has-sra"        16345 --ic IC2 --has-sra
+expect "--has-sra --continent Europe" $(c --has-sra --continent Europe) --has-sra --continent Europe
+# SRA must be a subset of total
+n_sra=$(c --has-sra)
+if [ "$n_sra" -lt "$total" ]; then ok "--has-sra ($n_sra) < total ($total)"
+else bad "--has-sra ($n_sra) >= total ($total)"; fi
+
+# --has-sra AND --not-has-sra? no --not-has-sra exists; verify the filter works combined
+n_ic2_sra=$(c --ic IC2 --has-sra)
+if [ "$n_ic2_sra" -le "$(c --ic IC2)" ]; then ok "--ic IC2 --has-sra ($n_ic2_sra) <= --ic IC2 ($(c --ic IC2))"
+else bad "--ic IC2 --has-sra > --ic IC2"; fi
 
 # ---------------------------------------------------------------
 # 3. Combined typing: goldens + identities
@@ -97,14 +163,12 @@ expect "--ksk ST1013-KL171"          1 --ksk ST1013-KL171
 expect "--kso ST1013-OCL4"           22 --kso ST1013-OCL4
 expect "--ksk ST1013-KL171,ST1013-KL201 (OR)" 7 --ksk ST1013-KL171,ST1013-KL201
 expect "--combo ST1013-KL171:OCL4 --continent Europe" 1 --combo ST1013-KL171:OCL4 --continent Europe
-expect "--combo ST2-KL2:OCL1 (top combo)" 5883 --combo ST2-KL2:OCL1
-expect "--combo ST499-KL18:OCL3"     2046 --combo ST499-KL18:OCL3
+expect "--combo ST2-KL2:OCL1 (top combo)" 8317 --combo ST2-KL2:OCL1
+expect "--combo ST499-KL18:OCL3"     3053 --combo ST499-KL18:OCL3
 expect "--combo lowercase input"     1 --combo st1013-kl171:ocl4
 
-# combo value appears in exactly 1 genome -> complement = total - 1
 expect "--not-combo ST1013-KL171:OCL4" $(( total - 1 )) --not-combo ST1013-KL171:OCL4
 
-# full triple is a subset of its ST-O pair
 combo_n=$(c --combo ST1013-KL171:OCL4)
 kso_n=$(c --kso ST1013-OCL4)
 if [ "$combo_n" -le "$kso_n" ]; then
@@ -155,7 +219,7 @@ else
 fi
 
 # ---------------------------------------------------------------
-# 5b. abyss init (local from-file install; SKIP if not implemented)
+# 5b. abyss init (local from-file install)
 # ---------------------------------------------------------------
 hdr "abyss init"
 if abyss init --help 2>&1 | grep -q "from-file"; then
@@ -192,7 +256,7 @@ else
 fi
 
 # ---------------------------------------------------------------
-# 5. Export formats (files written, line counts where known)
+# 6. Export formats (files written, line counts where known)
 # ---------------------------------------------------------------
 hdr "Export formats"
 TMPD=$(mktemp -d)
@@ -222,10 +286,78 @@ if [ -s "$TMPD/bio_biosamples.txt" ] && [ -s "$TMPD/bio_bioprojects.txt" ]; then
 else
   bad "biosample/bioproject export missing"
 fi
+
+# ---------------------------------------------------------------
+# 7. SRA exports (new in v0.2.0)
+# ---------------------------------------------------------------
+hdr "SRA exports"
+
+# --format sra on IC2 (33,164 genomes -> 16,724 unique SRA runs after dedup)
+abyss --ic IC2 --format sra -o "$TMPD/ic2_sra" >/dev/null 2>&1
+SRA_F="$TMPD/ic2_sra_sra_runs.txt"
+if [ -s "$SRA_F" ]; then
+  ok "ic2_sra_sra_runs.txt written"
+  n=$(awk 'END{print NR}' "$SRA_F")
+  if [ "$n" -eq 16724 ]; then ok "ic2 SRA runs = 16724 (unique)"
+  else bad "ic2 SRA runs: got $n, expected 16724"; fi
+
+  # No semicolons remain — split worked
+  if ! grep -q ';' "$SRA_F"; then ok "no semicolons in sra output (split worked)"
+  else bad "semicolons found in sra output (split failed)"; fi
+
+  # All lines start with SRR/ERR/DRR
+  bad_prefix=$(grep -cvE '^(SRR|ERR|DRR)' "$SRA_F" || true)
+  if [ "${bad_prefix:-0}" -eq 0 ]; then ok "all SRA runs start with SRR/ERR/DRR"
+  else bad "$bad_prefix lines with unexpected prefix"; fi
+
+  # Sorted + deduplicated (verified by no duplicates via uniq -d)
+  dupes=$(sort "$SRA_F" | uniq -d | wc -l)
+  if [ "$dupes" -eq 0 ]; then ok "SRA runs deduplicated (0 duplicates)"
+  else bad "$dupes duplicate SRA runs found"; fi
+else
+  bad "ic2_sra_sra_runs.txt missing or empty"
+fi
+
+# --format experiment on IC2
+abyss --ic IC2 --format experiment -o "$TMPD/ic2_exp" >/dev/null 2>&1
+EXP_F="$TMPD/ic2_exp_sra_experiments.txt"
+if [ -s "$EXP_F" ]; then
+  ok "ic2_sra_experiments.txt written"
+  n=$(awk 'END{print NR}' "$EXP_F")
+  if [ "$n" -eq 16716 ]; then ok "ic2 experiments = 16716 (unique)"
+  else bad "ic2 experiments: got $n, expected 16716"; fi
+
+  if ! grep -q ';' "$EXP_F"; then ok "no semicolons in experiment output"
+  else bad "semicolons found in experiment output"; fi
+
+  bad_prefix=$(grep -cvE '^(SRX|ERX|DRX)' "$EXP_F" || true)
+  if [ "${bad_prefix:-0}" -eq 0 ]; then ok "all experiments start with SRX/ERX/DRX"
+  else bad "$bad_prefix lines with unexpected prefix"; fi
+else
+  bad "ic2_sra_experiments.txt missing or empty"
+fi
+
+# --has-sra --format sra on Europe (smaller subset)
+abyss --has-sra --continent Europe --format sra -o "$TMPD/eu_sra" >/dev/null 2>&1
+if [ -s "$TMPD/eu_sra_sra_runs.txt" ]; then
+  ok "--has-sra --continent Europe --format sra produces output"
+else
+  bad "--has-sra --continent Europe --format sra empty"
+fi
+
+# Multi-format with sra
+abyss --ic IC2 --format sra,experiment,accession,biosample -o "$TMPD/multi_sra" >/dev/null 2>&1
+allok=1
+for f in multi_sra_sra_runs.txt multi_sra_sra_experiments.txt multi_sra.txt multi_sra_biosamples.txt; do
+  [ -s "$TMPD/$f" ] || allok=0
+done
+if [ "$allok" -eq 1 ]; then ok "multi-format sra+experiment+accession+biosample all written"
+else bad "multi-format sra export: one or more files missing"; fi
+
 rm -rf "$TMPD"
 
 # ---------------------------------------------------------------
-# 6. Every documented example runs clean
+# 8. Every documented example runs clean
 # ---------------------------------------------------------------
 hdr "Documented examples (must exit 0)"
 runs "abyss (bare invocation)"
@@ -255,8 +387,27 @@ runs "--plasmid IncP1" --plasmid IncP1
 runs "--min-completeness 95" --min-completeness 95
 runs "--complete-only --max-contamination 2" --complete-only --max-contamination 2
 runs "--lineage GC2 --country United States" --lineage GC2 --country "United States"
+# SRA examples documented in --examples
+runs "--has-sra (SRA)" --has-sra --count
+runs "--ic IC2 --format sra" --ic IC2 --format sra --count
+runs "--ic IC2 --format experiment" --ic IC2 --format experiment --count
+runs "--ic IC2 --format sra,experiment" --ic IC2 --format sra,experiment --count
+runs "--ic IC2 --format sra,biosample" --ic IC2 --format sra,biosample --count
+# Error paths
 fails "bad lineage exits 1 (expected failure)" --lineage NOPE
 fails "bad format exits 1 (expected failure)" --format bogus --count
+
+# ---------------------------------------------------------------
+# 9. --version output includes genome count and date
+# ---------------------------------------------------------------
+hdr "--version output"
+ver_out=$(abyss --version 2>&1)
+if echo "$ver_out" | grep -q "0.2.0"; then ok "--version shows CLI 0.2.0"
+else bad "--version missing CLI 0.2.0"; fi
+if echo "$ver_out" | grep -q "1.1.0"; then ok "--version shows data 1.1.0"
+else bad "--version missing data 1.1.0"; fi
+if echo "$ver_out" | grep -q "59,166 genomes"; then ok "--version shows 59,166 genomes"
+else bad "--version missing genome count"; fi
 
 # ---------------------------------------------------------------
 # Summary

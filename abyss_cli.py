@@ -31,13 +31,13 @@ import pandas as pd
 if sys.platform != "win32" and hasattr(signal, "SIGPIPE"):
     signal.signal(signal.SIGPIPE, signal.SIG_DFL)
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 __author__ = "Brown Beckley"
 __affiliation__ = "University of Ghana Medical School, Accra, Ghana"
 __license__ = "MIT"
 
 DATA_REPO = "bbeckley-hub/argus-data"
-DATA_ASSET_NAME = "abyss_data.zip"
+DATA_ASSET_NAME = "abyss-data.zip"
 DATA_TAG_PREFIX = "abyss-data-"
 
 
@@ -99,11 +99,14 @@ EXT_MAP = {
     "accession":  ".txt",
     "biosample":  "_biosamples.txt",
     "bioproject": "_bioprojects.txt",
+    "sra":        "_sra_runs.txt",
+    "experiment": "_sra_experiments.txt",
     "tsv":        ".tsv",
     "csv":        ".csv",
     "json":       ".json",
 }
 VALID_FORMATS = set(EXT_MAP.keys())
+SRA_FORMATS = {"sra", "experiment", "biosample", "bioproject"}
 
 
 # ---------------------------------------------------------------------------
@@ -410,6 +413,21 @@ def filter_has_oxa(df, debug=False):
     return result
 
 
+def filter_has_sra(df, debug=False):
+    """Filter to genomes with a retrievable SRA run ID.
+
+    Reads the sra_run column from the master (added in abyss-data v1.1.0).
+    28,796 of 59,166 genomes carry SRA accessions in that release.
+    """
+    if "sra_run" not in df.columns:
+        log_warn("Column 'sra_run' not in data — rebuild master TSV to use --has-sra")
+        return df
+    s = df["sra_run"].fillna("").astype(str).str.strip()
+    result = df[(s != "") & (s != "NA")]
+    debug_step("--has-sra", result, debug)
+    return result
+
+
 def filter_min_completeness(df, value, debug=False):
     comp = pd.to_numeric(df["checkm_completeness"], errors="coerce")
     result = df[comp >= float(value)]
@@ -602,13 +620,17 @@ def serialize(df, fmt):
         return df.to_csv(index=False)
     if fmt == "json":
         return df.to_json(orient="records", indent=2, force_ascii=False)
-    if fmt in ("biosample", "bioproject"):
-        col = "biosample" if fmt == "biosample" else "bioproject"
+    if fmt in SRA_FORMATS:
+        col = {"sra": "sra_run", "experiment": "sra_experiment",
+               "biosample": "biosample", "bioproject": "bioproject"}[fmt]
         if col not in df.columns:
             return ""
         seen = set()
         for val in df[col].dropna():
-            for piece in str(val).split(","):
+            # Split on both ; and , — ABYSS SRA fields are semicolon-separated
+            # (e.g. "SRR1030454;SRR1201258;..."), biosample/bioproject can be
+            # comma-separated. re.split handles both uniformly.
+            for piece in re.split(r"[;,]", str(val)):
                 piece = piece.strip()
                 if piece and piece != "NA":
                     seen.add(piece)
@@ -674,6 +696,11 @@ HELP_EPILOG = f"""
 {CO.CYAN}  Boolean: IC1 or IC2, excluding NDM carriers:{CO.RESET}
     $ abyss --ic IC1,IC2 --not-amr blaNDM --count
 
+{CO.CYAN}  SRA raw-read accessions (48.7% of genomes have them):{CO.RESET}
+    $ abyss --has-sra --count
+    $ abyss --ic IC2 --format sra -o ic2_runs
+    $ abyss --ic IC2 --format sra,experiment -o ic2_sra
+
 {CO.CYAN}  Combined typing (ST-K, ST-O, ST-K:O) query:{CO.RESET}
     $ abyss --combo ST1013-KL171:OCL4 --count
     $ abyss --ksk ST1013-KL171 --count
@@ -732,6 +759,17 @@ EXAMPLES_GALLERY = f"""
 {CO.GRAY}    Full triple: --combo ST-KL:OCL. ST-KL pair: --ksk.{CO.RESET}
 {CO.GRAY}    ST-OCL pair: --kso. Run abyss --list combo / ksk / kso{CO.RESET}
 {CO.GRAY}    to see stored values. Comma = OR within each flag.{CO.RESET}
+
+{CO.GOLD}{CO.BOLD}  📥  SRA raw reads{CO.RESET}
+{CO.GRAY}  ─────────────────────────────────────────────────────────────{CO.RESET}
+
+    {CO.CYAN}$ abyss --has-sra --count{CO.RESET}
+    {CO.CYAN}$ abyss --ic IC2 --format sra -o ic2_runs{CO.RESET}
+    {CO.CYAN}$ abyss --ic IC2 --format experiment -o ic2_experiments{CO.RESET}
+    {CO.CYAN}$ abyss --ic IC2 --format sra,biosample -o ic2_sra{CO.RESET}
+{CO.GRAY}    SRA coverage: 28,796 of 59,166 genomes (48.7%) in data v1.1.0.{CO.RESET}
+{CO.GRAY}    Run IDs are semicolon-separated in the master; --format sra{CO.RESET}
+{CO.GRAY}    splits them one per line for fastq-dl / prefetch.{CO.RESET}
 
 {CO.GOLD}{CO.BOLD}  🌍  Geography and source{CO.RESET}
 {CO.GRAY}  ─────────────────────────────────────────────────────────────{CO.RESET}
@@ -832,8 +870,12 @@ def _version_str():
                 version = vf.read_text().strip()
             if not version:
                 version = manifest.get("version") or manifest.get("data_version") or "unknown"
-            count = manifest.get("genome_count") or manifest.get("total_genomes")
-            date = manifest.get("release_date") or manifest.get("date")
+            count = (manifest.get("genome_count")
+                     or manifest.get("total_genomes")
+                     or manifest.get("rows"))
+            date = (manifest.get("release_date")
+                    or manifest.get("date")
+                    or manifest.get("generated"))
             bits = [f"Data version: {version}"]
             if count:
                 bits.append(f"{int(count):,} genomes")
@@ -1226,6 +1268,35 @@ Options:
 # Main
 # ---------------------------------------------------------------------------
 
+def _cli_given_fields(argv):
+    """Return the set of argparse dest names that were explicitly set on
+    the command line.
+
+    Used by `--config` loading to preserve the documented semantics that
+    "any command-line flag overrides the corresponding config value".
+    Handles long flags (--foo or --foo=bar), the short flags this CLI
+    exposes (-f/--format, -o/--output, -q/--quiet, -c/--config, -h),
+    and the negative-form flags (--not-*).
+    """
+    given = set()
+    short_map = {
+        "-f": "format", "-o": "output", "-q": "quiet",
+        "-c": "config",
+    }
+    i = 0
+    while i < len(argv):
+        tok = argv[i]
+        if tok.startswith("--"):
+            name = tok[2:].split("=")[0].replace("-", "_")
+            given.add(name)
+        elif tok in short_map:
+            given.add(short_map[tok])
+        elif tok == "-h":
+            given.add("help")
+        i += 1
+    return given
+
+
 def main(argv=None):
     if argv is None:
         argv = sys.argv[1:]
@@ -1299,6 +1370,8 @@ def main(argv=None):
                         help="Only genomes with a Kaptive KL result")
     grp_qc.add_argument("--has-oxa", action="store_true",
                         help="Only genomes with an OXA variant called")
+    grp_qc.add_argument("--has-sra", action="store_true",
+                    help="Only genomes with retrievable SRA raw reads")
 
     grp_bool = parser.add_argument_group(
         "Boolean logic (comma = OR within a flag; --not-* excludes)",
@@ -1320,13 +1393,39 @@ def main(argv=None):
     grp_out = parser.add_argument_group("Output options")
     grp_out.add_argument("--format", "-f", default="accession",
                          help="Output format(s), comma-separated: accession, tsv, csv, json, "
-                              "biosample, bioproject. Default: accession.")
+                              "sra, experiment, biosample, bioproject. Default: accession.")
     grp_out.add_argument("--output", "-o", default="stdout",
                          help="Output base path (extension added per format)")
     grp_out.add_argument("--count", action="store_true",
                          help="Only print the number of matching genomes")
 
     args = parser.parse_args(argv)
+
+    # Load config file BEFORE format validation, lineage application, and
+    # any other post-processing that depends on args fields the config
+    # might set. (Previously the config was loaded AFTER `formats` was
+    # computed, so `--config` with `"format": "sra"` was silently ignored.)
+    if args.config:
+        cp = Path(args.config)
+        if not cp.exists():
+            log_error(f"Config file {cp} not found.")
+            sys.exit(1)
+        with open(cp) as f:
+            cfg = json.load(f)
+        log_info(f"Loaded config from {cp}")
+        _cli_given = _cli_given_fields(argv)
+        for k, v in cfg.items():
+            key = k.replace("-", "_")
+            if key in _cli_given:
+                # CLI explicitly set this field — CLI overrides config
+                log_info(f"CLI flag overrides config for '{k}'")
+                continue
+            if hasattr(args, key):
+                setattr(args, key, v)
+            elif k == "any" and v:
+                args.any = True
+            else:
+                log_warn(f"Unknown config key '{k}'")
 
     # Short-circuit flags
     if args.examples:
@@ -1388,24 +1487,6 @@ def main(argv=None):
         if not args.kl and "kl" in sig:
             args.kl = sig["kl"]
 
-    # Load config file
-    if args.config:
-        cp = Path(args.config)
-        if not cp.exists():
-            log_error(f"Config file {cp} not found.")
-            sys.exit(1)
-        with open(cp) as f:
-            cfg = json.load(f)
-        log_info(f"Loaded config from {cp}")
-        for k, v in cfg.items():
-            key = k.replace("-", "_")
-            if hasattr(args, key):
-                setattr(args, key, v)
-            elif k == "any" and v:
-                args.any = True
-            else:
-                log_warn(f"Unknown config key '{k}'")
-
     # Bare invocation: help
     has_filter = any([
         args.st, args.oxford_st, args.ic, args.kl, args.ocl, args.oxa,
@@ -1414,7 +1495,7 @@ def main(argv=None):
         args.year, args.super_group,
         args.amr, args.vfdb, args.plasmid, args.crab,
         args.complete_only, args.min_completeness, args.max_contamination,
-        args.has_kl, args.has_oxa,
+        args.has_kl, args.has_oxa, args.has_sra,
         any(getattr(args, "not_" + f) for f in (
             "st", "oxford_st", "ic", "kl", "ocl", "oxa",
             "combo", "ksk", "kso",
@@ -1458,6 +1539,7 @@ def main(argv=None):
     if args.max_contamination:  df = filter_max_contamination(df, args.max_contamination, args.debug)
     if args.has_kl:             df = filter_has_kl(df, args.debug)
     if args.has_oxa:            df = filter_has_oxa(df, args.debug)
+    if args.has_sra:            df = filter_has_sra(df, args.debug)
 
     # Boolean NOT (applied last: positive matches, minus exclusions)
     for _f in ("ic", "st", "oxford_st", "kl", "ocl", "oxa",
@@ -1497,10 +1579,10 @@ def main(argv=None):
         paths = resolve_output_paths(args.output, formats)
         for fmt, path in paths.items():
             content = serialize(df, fmt)
-            if fmt in ("biosample", "bioproject") and not content.strip():
+            if fmt in SRA_FORMATS and not content.strip():
                 log_warn(f"Skipping '{path}' — 0 {fmt} accessions in the selected rows")
                 continue
-            count = len(content.strip().split("\n")) if fmt in ("biosample", "bioproject") else len(df)
+            count = len(content.strip().split("\n")) if fmt in SRA_FORMATS else len(df)
             path.write_text(content)
             log_write(path, count, fmt)
 

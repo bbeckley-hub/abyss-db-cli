@@ -20,9 +20,14 @@ v2 changes vs the builder used for the 59,166-row build:
   • New columns for Geography-page parity: super_group, strain, region,
     country_raw, source_raw, assembly_level, seq_rel_date, submitter,
     refseq_category.
-  • Dropped 7 columns: amr_genes, amr_count, vfdb_genes, vfdb_count,
-    plasmid_genes, plasmid_count (now standalone modules) and sra_run
-    (absent from abyss_metadata.tsv upstream).
+  • Dropped 6 columns: amr_genes, amr_count, vfdb_genes, vfdb_count,
+    plasmid_genes, plasmid_count (now standalone modules).
+
+v3 changes (data release v1.1.0):
+  • Added sra_run and sra_experiment columns from abyss_metadata.tsv.
+    Schema extended 44 → 46 columns. Additive only — CLIs read by
+    column name, no index changes. Enables --has-sra and --format sra
+    for downstream fastq-dl / SRA Toolkit pipelines.
   • Kaptive confidence: trailing "?" stripped ("Trusted?" → "Trusted").
   • Ragged-row detection on EVERY input file — silently shifted fields are
     the #1 way a surveillance table lies.
@@ -41,6 +46,7 @@ Run from the repo root:   python3 scripts/build_master_tsv.py
 
 import argparse
 import csv
+import gzip
 import hashlib
 import json
 import re
@@ -50,11 +56,11 @@ from datetime import datetime
 from pathlib import Path
 
 # ═══════════════════════════════════════════════════════════════════════════
-# MASTER SCHEMA — 44 columns
+# MASTER SCHEMA — 46 columns
 # ═══════════════════════════════════════════════════════════════════════════
 MASTER_COLUMNS = [
-    # identity
-    "accession", "biosample", "bioproject",
+    # identity + sequencing IDs
+    "accession", "biosample", "bioproject", "sra_run", "sra_experiment",
     # MLST typing
     "mlst_st", "mlst_ic", "oxa_variant", "mlst_st_oxford",
     "pasteur_profile", "oxford_profile",
@@ -113,6 +119,8 @@ META_ALIASES = {
     "year":           ["year"],
     "biosample":      ["biosample"],
     "bioproject":     ["bioproject"],
+    "sra_run":        ["sra_run", "SRA_run", "sra"],
+    "sra_experiment": ["sra_experiment", "SRA_experiment"],
     "assembly_level": ["assembly_level"],
     "seq_rel_date":   ["seq_rel_date"],
     "submitter":      ["submitter"],
@@ -347,12 +355,31 @@ def kso_of(st_seg, ocl_seg):
 # ═══════════════════════════════════════════════════════════════════════════
 # TSV READERS
 # ═══════════════════════════════════════════════════════════════════════════
+def _resolve_path(p):
+    """Return p if it exists, else p + '.gz' if that exists, else None.
+    Prefers uncompressed when both exist."""
+    p = Path(p)
+    if p.exists():
+        return p
+    gz = p.with_suffix(p.suffix + ".gz")
+    if gz.exists():
+        return gz
+    return None
+
+
 def read_tsv_rows(path):
-    """Read a TSV. Returns (rows as dicts, header list, ragged as
+    """Read a TSV or .tsv.gz. Returns (rows as dicts, header list, ragged as
     [(lineno, n_fields, expected)]). Ragged rows are SKIPPED and reported —
     a short row shifts every later field left by one, which corrupts data
     without any error."""
-    with open(path, newline="", encoding="utf-8") as f:
+    resolved = _resolve_path(path)
+    if resolved is None:
+        return [], [], []
+    if str(resolved).endswith(".gz"):
+        f_ctx = gzip.open(resolved, "rt", encoding="utf-8", newline="")
+    else:
+        f_ctx = open(resolved, newline="", encoding="utf-8")
+    with f_ctx as f:
         reader = csv.reader(f, delimiter="\t")
         try:
             header = next(reader)
@@ -500,6 +527,8 @@ def merge(mlst, kaptive, meta):
             "accession": acc,
             "biosample": d.get("biosample", ""),
             "bioproject": d.get("bioproject", ""),
+            "sra_run": d.get("sra_run", ""),
+            "sra_experiment": d.get("sra_experiment", ""),
             "mlst_st": st,
             "mlst_ic": ic,
             "oxa_variant": m.get("oxa", ""),
@@ -577,6 +606,8 @@ def report(rows, mlst, kaptive, meta, mcount, kcount, dcount):
     print(f"   Continent coverage:   {pct(sum(1 for r in rows if r['continent'] and r['continent'] != 'Other'))}")
     print(f"   Source coverage:      {pct(sum(1 for r in rows if r['source']))}")
     print(f"   Platform coverage:    {pct(sum(1 for r in rows if r['platform']))}")
+    sra_n = sum(1 for r in rows if r["sra_run"])
+    print(f"   SRA coverage:         {pct(sra_n)} ({sra_n:,} genomes with SRA run IDs)")
     print(f"   CheckM coverage:      {pct(sum(1 for r in rows if r['checkm_completeness']))}")
     print("   Super-groups:         " +
           "  ".join(f"{k}={v:,}" for k, v in super_c.most_common(8)))
@@ -631,8 +662,16 @@ def main():
         if not kap_path.exists() and (root / "data/capsule/capsule_all.tsv").exists():
             kap_path = root / "data/capsule/capsule_all.tsv"
             print("⚠️  kaptive_all.tsv not found — using legacy capsule_all.tsv")
-    out_path = Path(args.out) if args.out else root / "data/master/abyss_all.tsv"
+    # Output path is now .tsv.gz (matches pyproject.toml data-files)
+    out_path = Path(args.out) if args.out else root / "data/master/abyss_all.tsv.gz"
+    if args.out and not str(out_path).endswith(".gz"):
+        out_path = Path(str(out_path) + ".gz")
     manifest_path = out_path.parent / "abyss_manifest.json"
+
+    # Resolve input paths to actual on-disk file (.tsv or .tsv.gz)
+    mlst_path = _resolve_path(mlst_path) or mlst_path
+    kap_path  = _resolve_path(kap_path)  or kap_path
+    meta_path = _resolve_path(meta_path) or meta_path
 
     print("═" * 64)
     print("ABYSS MASTER TABLE BUILDER (v2 — typing + metadata, no genes)")
@@ -685,7 +724,7 @@ def main():
         sys.exit("❌ No rows merged — nothing written")
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(out_path, "w", newline="", encoding="utf-8") as f:
+    with gzip.open(out_path, "wt", encoding="utf-8", newline="") as f:
         w = csv.writer(f, delimiter="\t", lineterminator="\n")
         w.writerow(MASTER_COLUMNS)
         for r in rows:
@@ -696,12 +735,16 @@ def main():
     digest = sha256_of(out_path)
     size_mb = out_path.stat().st_size / 1024 / 1024
 
+    sra_n = sum(1 for r in rows if r["sra_run"])
     manifest = {
         "dataset": "abyss",
         "schema": "v2",
+        "schema_revision": "2.1",  # + sra_run, sra_experiment (data v1.1.0)
         "generated": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "rows": len(rows),
         "columns": len(MASTER_COLUMNS),
+        "sra_rows": sra_n,
+        "sra_coverage_pct": round(sra_n / len(rows) * 100, 1) if rows else 0.0,
         "sha256": digest,
         "source_files": {
             str(p): sha256_of(p) for p in (mlst_path, kap_path, meta_path)

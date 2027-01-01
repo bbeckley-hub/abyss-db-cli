@@ -33,7 +33,7 @@ LABEL org.opencontainers.image.title="abyss-db-cli" \
       org.opencontainers.image.authors="Brown Beckley <brownbeckley94@gmail.com>" \
       org.opencontainers.image.source="https://github.com/bbeckley-hub/abyss-db-cli" \
       org.opencontainers.image.licenses="MIT" \
-      org.opencontainers.image.version="0.1.0" \
+      org.opencontainers.image.version="0.2.0" \
       org.opencontainers.image.documentation="https://abyss-db.org"
 
 RUN apt-get update && \
@@ -55,8 +55,14 @@ RUN test -d /usr/local/share/abyss/data/master && \
 RUN abyss --ic IC2 --count --quiet > /tmp/count.txt && \
     test -s /tmp/count.txt && \
     test "$(cat /tmp/count.txt)" = "33,164" || \
-    (echo "CLI smoke test failed: got '$(cat /tmp/count.txt)', expected 33,164 (data v1.0.0)" && exit 1) && \
+    (echo "CLI smoke test failed: got '$(cat /tmp/count.txt)', expected 33,164 (data v1.1.0)" && exit 1) && \
     rm -f /tmp/count.txt
+
+RUN abyss --has-sra --count --quiet > /tmp/sra.txt && \
+    test -s /tmp/sra.txt && \
+    test "$(cat /tmp/sra.txt)" = "28,796" || \
+    (echo "SRA smoke test failed: got '$(cat /tmp/sra.txt)', expected 28,796" && exit 1) && \
+    rm -f /tmp/sra.txt
 
 COPY entrypoint.sh /usr/local/bin/abyss-entrypoint
 RUN chmod +x /usr/local/bin/abyss-entrypoint
