@@ -3,7 +3,11 @@
 **Command-line access to the ABYSS *Acinetobacter baumannii* genomic surveillance database.**
 
 [![PyPI](https://img.shields.io/pypi/v/abyss-db-cli.svg)](https://pypi.org/project/abyss-db-cli/)
+[![PyPI Downloads](https://img.shields.io/pypi/dm/abyss-db-cli.svg)](https://pypi.org/project/abyss-db-cli/)
+[![PyPI Downloads](https://static.pepy.tech/personalized-badge/abyss-db-cli?period=total&units=INTERNATIONAL_SYSTEM&left_color=BLACK&right_color=GREEN&left_text=downloads)](https://pepy.tech/projects/abyss-db-cli)
 [![Docker Hub](https://img.shields.io/docker/v/bbeckleyhub/abyss-db-cli?label=Docker%20Hub&logo=docker)](https://hub.docker.com/r/bbeckleyhub/abyss-db-cli)
+[![Docker Pulls](https://img.shields.io/docker/pulls/bbeckleyhub/abyss-db-cli?label=docker%20pulls&logo=docker)](https://hub.docker.com/r/bbeckleyhub/abyss-db-cli)
+[![Docker Image Size](https://img.shields.io/docker/image-size/bbeckleyhub/abyss-db-cli/latest?label=image%20size&logo=docker)](https://hub.docker.com/r/bbeckleyhub/abyss-db-cli)
 [![Data release](https://img.shields.io/badge/data%20release-v1.1.0-blue)](https://github.com/bbeckley-hub/argus-data/releases/tag/abyss-data-v1.1.0)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
